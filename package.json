@@ -1,0 +1,54 @@
+{
+  "name": "mcp-actor-guard",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Per-user tools and a trustworthy audit trail for servers built on the official MCP TypeScript SDK.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "keywords": [
+    "mcp",
+    "modelcontextprotocol",
+    "authorization",
+    "audit-log",
+    "ai-agents"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/joeltomjoseph/mcp-actor-guard.git"
+  },
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "check": "biome check . && tsc --noEmit && vitest run",
+    "format": "biome check --write .",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "example": "bun examples/notes/server.ts"
+  },
+  "peerDependencies": {
+    "@modelcontextprotocol/server": "^2.6.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
+    "@clerk/backend": "^3.41.0",
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@modelcontextprotocol/server": "^2.6.0",
+    "@types/bun": "^1.5.0",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
+  }
+}
