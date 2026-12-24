@@ -16,19 +16,19 @@ export interface Execution {
   errorCode: string | null;
 }
 
-/** One `tools/call` request on its way through the server. */
+/** A single `tools/call` request tracked through `ObservedMcpServer`. */
 export interface Call {
   callId: string;
   startedAt: number;
   name: unknown;
   supplied: unknown;
-  /** Loggable argument values, set once the SDK has validated the input. */
+  /** Allowlisted argument values, set once the SDK has validated the input. */
   values?: Record<string, unknown>;
-  /** Set when the tool is entered; resolves when it ends. */
+  /** Set when the tool callback is entered; resolves when execution ends. */
   execution?: Promise<Execution>;
 }
 
-/** What the SDK answered, when it answered. */
+/** Summary of the JSON-RPC response the SDK sent for a `tools/call`. */
 export interface Answer {
   isToolResult: boolean;
   isError: boolean;
@@ -36,9 +36,9 @@ export interface Answer {
 
 export interface CallObserver {
   received(id: RequestId): void;
-  /** The response is held back until this settles. It must not reject. */
+  /** Awaited before the response is sent (directly or via `track`). Must not reject. */
   finished(call: Call, answer: Answer | null): Promise<void>;
-  /** Work the HTTP response must wait for. */
+  /** Registers async work that `fetch` must await before returning the HTTP response. */
   track(work: Promise<void>): void;
 }
 
@@ -56,10 +56,10 @@ export function newCall(params: unknown): Call {
 }
 
 /**
- * An `McpServer` that reports every `tools/call` it receives together with the
- * response the SDK actually sends. Watching the transport, rather than
- * repeating the SDK's checks, means a rejection cannot go unnoticed because
- * the two disagree.
+ * `McpServer` subclass that observes every `tools/call` and the response the
+ * SDK actually sends for it. Intercepting the transport avoids duplicating the
+ * SDK's validation and dispatch logic, so rejections cannot slip through if
+ * the two diverge.
  */
 export class ObservedMcpServer extends McpServer {
   readonly #observer: CallObserver;
@@ -74,7 +74,7 @@ export class ObservedMcpServer extends McpServer {
     this.#observer = observer;
   }
 
-  /** The call being served for a request id, while it is unanswered. */
+  /** Returns the pending call for a JSON-RPC request ID, while unanswered. */
   callFor(id: RequestId): Call | undefined {
     return this.#pending.get(id);
   }
@@ -85,8 +85,8 @@ export class ObservedMcpServer extends McpServer {
     const deliver = transport.onmessage;
     const send = transport.send.bind(transport);
     const closed = transport.onclose;
-    // The SDK picks the HTTP status of an early rejection while the message is
-    // still being delivered, so those responses must not be held back.
+    // The SDK chooses the HTTP status for synchronous rejections during
+    // `onmessage`, so defer awaiting audit writes via `track` until delivery returns.
     let delivering = false;
 
     transport.onmessage = (message, extra) => {
@@ -94,7 +94,7 @@ export class ObservedMcpServer extends McpServer {
         this.#observer.received(message.id);
         const call = newCall(message.params);
         if (this.#pending.has(message.id)) {
-          // Two calls in a batch with one id could not be told apart later.
+          // Duplicate IDs in one batch cannot be matched to responses later; record as rejected.
           this.#observer.track(
             this.#observer.finished(call, {
               isToolResult: false,
@@ -127,7 +127,8 @@ export class ObservedMcpServer extends McpServer {
       const unanswered = [...this.#pending.values()];
       this.#pending.clear();
       for (const call of unanswered) {
-        // A tool that already started keeps running, so record how it ends.
+        // A tool that already started keeps running after disconnect; wait for
+        // its execution to settle so we record the real outcome with `delivered: false`.
         this.#observer.track(
           Promise.resolve(call.execution).then(() =>
             this.#observer.finished(call, null),

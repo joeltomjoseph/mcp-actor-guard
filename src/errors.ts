@@ -4,9 +4,12 @@ import type {
 } from "@modelcontextprotocol/server";
 
 /**
- * An error whose code and message are safe to show the assistant.
- * Anything else a tool throws is reported to `onError` and reaches the
- * assistant only as a generic "internal" error.
+ * An error whose `code` and `message` are safe to expose to the assistant.
+ *
+ * Any other error thrown by a tool or prompt is reported to `onError` and
+ * replaced with a generic `"internal"` error unless converted by `mapError`.
+ * Tools serialize `{ error: { code, message } }` as an error result; prompts
+ * surface `message` in an `InvalidParams` protocol error.
  */
 export class ToolError extends Error {
   readonly code: string;
@@ -18,7 +21,7 @@ export class ToolError extends Error {
   }
 }
 
-/** A result that is sent as is instead of being serialised to JSON text. */
+/** Wrapper returned by `rawResult` so a tool result is sent as-is without JSON serialization. */
 export class RawResult {
   readonly result: CallToolResult | InputRequiredResult;
 
@@ -27,7 +30,10 @@ export class RawResult {
   }
 }
 
-/** Return this from a tool to send images, links or an input request. */
+/**
+ * Returns a raw SDK result from a tool handler—for example, images, resource
+ * links, an explicit `isError` response, or an `InputRequiredResult`.
+ */
 export function rawResult(
   result: CallToolResult | InputRequiredResult,
 ): RawResult {

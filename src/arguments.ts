@@ -1,19 +1,19 @@
 import type { StandardSchemaWithJSON } from "@modelcontextprotocol/server";
 
-/** What an audit record keeps of a call's arguments. */
+/** Redacted summary of a tool call's arguments stored in an audit record. */
 export interface AuditedArguments {
-  /** Names of the supplied arguments that the tool declares. */
+  /** Sorted names of supplied top-level arguments declared by `inputSchema`. */
   fields: string[];
-  /** Values of the tool's `logArguments`, once the input has been validated. */
+  /** Values of supplied `logArguments`, populated only after input validation succeeds. */
   values: Record<string, unknown>;
-  /** How many supplied arguments the tool does not declare. */
+  /** Count of supplied top-level arguments not declared by `inputSchema`. */
   undeclared: number;
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** The argument names a schema declares, from its JSON Schema. */
+/** Extracts top-level property names from a schema's Draft 2020-12 JSON Schema input. */
 export function declaredFields(schema: StandardSchemaWithJSON): string[] {
   const json = schema["~standard"].jsonSchema.input({
     target: "draft-2020-12",
@@ -22,8 +22,9 @@ export function declaredFields(schema: StandardSchemaWithJSON): string[] {
 }
 
 /**
- * Argument names come from the client, so an undeclared one can hold any text
- * and is only counted. `values` must come from `pickValues`.
+ * Builds the audited view of client-supplied arguments. Undeclared keys may
+ * hold arbitrary client text, so they are only counted. Pass `values` from
+ * `pickValues` on validated input only.
  */
 export function auditArguments(
   supplied: unknown,
@@ -36,8 +37,8 @@ export function auditArguments(
 }
 
 /**
- * The loggable values of a validated input. Never pass a rejected one: an "id"
- * that failed validation can hold any text.
+ * Extracts allowlisted `logArguments` values from validated tool input. Never
+ * pass unvalidated input: a rejected field can hold arbitrary client text.
  */
 export function pickValues(
   validated: unknown,

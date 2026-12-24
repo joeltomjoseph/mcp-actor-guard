@@ -36,11 +36,11 @@ import {
 
 export type ActorResult<TActor> =
   | { ok: true; actor: TActor }
-  /** The reason is shown to the assistant. */
+  /** Denied actor; `reason` is included in the server instructions shown to the assistant. */
   | { ok: false; reason: string };
 
 export interface ActorRequest {
-  /** The verified token passed to `fetch`. Undefined means nobody checked. */
+  /** Verified token info passed to `fetch`, or `undefined` if none was supplied. */
   authInfo: AuthInfo | undefined;
   request: Request | undefined;
 }
@@ -54,31 +54,43 @@ export interface ErrorContext {
     | "audit"
     | "onToolCall"
     | "protocol";
-  /** The tool or prompt involved, when there is one. */
+  /** Tool or prompt name, when the error relates to a specific one. */
   name?: string;
 }
 
 export interface GuardOptions<TActor> {
+  /** Server metadata (`name`, `version`, optional `title`, etc.) forwarded to `McpServer`. */
   server: Implementation;
-  /** Runs once per HTTP request. Throwing answers the request with a 500. */
+  /**
+   * Resolves the actor once per HTTP request. Returning `{ ok: false, reason }`
+   * denies all tools and prompts and surfaces `reason` in server instructions;
+   * throwing reports to `onError` and answers with HTTP 500.
+   */
   resolveActor: (
     request: ActorRequest,
   ) => ActorResult<TActor> | Promise<ActorResult<TActor>>;
+  /** Tools this server can expose, each gated by its `available` predicate. */
   tools: readonly ActorTool<TActor>[];
+  /** Prompts this server can expose, each gated by its `available` predicate. */
   prompts?: readonly ActorPrompt<TActor>[];
+  /**
+   * Server instructions shown to the assistant when the actor is allowed. When
+   * `resolveActor` denies the caller, its `reason` is sent instead.
+   */
   instructions?: string | ((actor: TActor) => string);
-  /** Turns an app error into one the assistant may see. */
+  /** Converts an application error thrown by a tool or prompt into a safe `ToolError`. */
   mapError?: (error: unknown) => ToolError | undefined;
-  /** Pass `false` to run without an audit trail. */
+  /** Audit log sink, or `false` to disable auditing. */
   audit: AuditOptions<TActor> | false;
   /**
-   * Called after each attempted call, for metrics. It is not awaited, so on a
-   * serverless host wrap slow work in its `waitUntil` or `after`.
+   * Fire-and-forget callback invoked after each finished tool call (for
+   * metrics or telemetry). Not awaited before returning the HTTP response; on
+   * serverless runtimes, wrap slow async work in `waitUntil` or `after`.
    */
   onToolCall?: (record: FinishedRecord<TActor>) => void | Promise<void>;
-  /** Unexpected errors. Defaults to `console.error`. */
+  /** Handler for unexpected errors across all subsystems. Defaults to `console.error`. */
   onError?: (error: unknown, context: ErrorContext) => void;
-  /** Passed to the SDK's `createMcpHandler`. */
+  /** Additional options forwarded to `createMcpHandler` (`onerror` is wired to `onError`). */
   handler?: Omit<CreateMcpHandlerOptions, "onerror">;
 }
 
@@ -113,19 +125,20 @@ function uniqueByName<T extends { name: string }>(kind: string, items: T[]) {
   return map;
 }
 
-/** Per-request state, shared by the HTTP layer and the server it creates. */
+/** Per-HTTP-request state shared by `fetch`, `recordRefused`, and `ObservedMcpServer`. */
 interface Exchange<TActor> {
   authInfo: AuthInfo | undefined;
-  /** Memoised, so the actor is resolved at most once per request. */
+  /** Memoized so `resolveActor` runs at most once per HTTP request. */
   resolve: () => Promise<ActorResult<TActor>>;
   received: RequestId[];
   tracked: Promise<void>[];
 }
 
 /**
- * Serves tools and prompts to the actor behind each request, and records every
- * attempted tool call. Returns the SDK's own HTTP handler, so authentication,
- * origin checks and mounting work as they do for `createMcpHandler`.
+ * Wraps the SDK's `createMcpHandler` to serve tools and prompts per actor and
+ * record every attempted `tools/call` request. Token verification and
+ * `Origin`/`Host` checks remain the caller's responsibility; pass verified
+ * `authInfo` to `handler.fetch(request, { authInfo })`.
  */
 export function guardMcp<TActor>(
   options: GuardOptions<TActor>,
@@ -156,7 +169,7 @@ export function guardMcp<TActor>(
       if (options.onError) options.onError(error, context);
       else console.error(`[mcp-actor-guard] ${context.source}`, error);
     } catch {
-      // Reporting must never change how a call is answered.
+      // Reporting errors must never alter how a request is answered.
     }
   }
 
@@ -184,7 +197,7 @@ export function guardMcp<TActor>(
     return INTERNAL;
   }
 
-  /** Whether the record was stored. */
+  /** Persists an audit record and returns whether the write succeeded. */
   async function store(record: AuditRecord<TActor>): Promise<boolean> {
     if (!audit) return true;
     try {
@@ -243,7 +256,7 @@ export function guardMcp<TActor>(
     }
   }
 
-  /** Labels a call from what happened to it. */
+  /** Classifies the outcome of a `tools/call` from its execution state and SDK response. */
   async function outcomeOf(
     call: Call,
     answer: Answer | null,
@@ -256,7 +269,7 @@ export function guardMcp<TActor>(
     });
     if (call.execution) {
       const execution = await call.execution;
-      // The tool succeeded but the SDK could not send what it returned.
+      // The tool succeeded, but the SDK returned an error while sending its result.
       if (answer?.isError && execution.outcome !== "error")
         return { outcome: "error", errorCode: "invalid_result" };
       return execution;
@@ -266,8 +279,8 @@ export function guardMcp<TActor>(
     if (!tool) return outcome("unknown_tool");
     if (!served.has(tool.name)) return outcome("forbidden");
     if (!answer) return outcome("cancelled");
-    // Between finding a tool and running it, the SDK only validates input, and
-    // it reports that as a tool result rather than a protocol error.
+    // Between matching an available tool and invoking `run`, the SDK only runs
+    // schema validation and reports failures as a tool result rather than a JSON-RPC error.
     return outcome(answer.isToolResult ? "invalid_arguments" : "rejected");
   }
 
@@ -288,7 +301,8 @@ export function guardMcp<TActor>(
           { outcome: result.isError ? "error" : "ok", errorCode: null },
         ];
       }
-      // Send the parsed output, so fields the schema leaves out stay private.
+      // Validate against `outputSchema` and send the parsed value so schemas
+      // like Zod's `z.object()` strip undeclared fields.
       const output = tool.outputSchema
         ? await parseOutput(tool.outputSchema, value)
         : value;
@@ -317,8 +331,8 @@ export function guardMcp<TActor>(
     const server = new ObservedMcpServer(
       options.server,
       {
-        // Declared even when nothing is registered, so that listing answers
-        // with an empty list instead of an error.
+        // Always declare `tools` (and `prompts` when configured) so listing
+        // returns an empty array instead of a method-not-found error.
         capabilities: {
           tools: {},
           ...(prompts.size > 0 && { prompts: {} }),
@@ -358,7 +372,7 @@ export function guardMcp<TActor>(
         },
         async (input: unknown, ctx: ServerContext) => {
           const call = server.callFor(ctx.mcpReq.id);
-          // Never run a tool whose call would go unrecorded.
+          // Refuse to execute a tool whose call is no longer tracked for auditing.
           if (!call) throw new Error("This call is no longer being served");
           call.values = pickValues(input, tool.logArguments);
           const { promise, resolve } = Promise.withResolvers<Execution>();
@@ -479,13 +493,13 @@ export function guardMcp<TActor>(
     {
       ...options.handler,
       onerror: (error) => {
-        // Already reported, with its cause, where it was caught.
+        // Actor errors were already reported with their original cause when caught.
         if (!actorErrors.has(error)) report(error, { source: "protocol" });
       },
     },
   );
 
-  /** Records calls the SDK refused before a server received them. */
+  /** Records `tools/call` requests that the SDK rejected before reaching `ObservedMcpServer`. */
   async function recordRefused(body: unknown, exchange: Exchange<TActor>) {
     const received = [...exchange.received];
     for (const message of Array.isArray(body) ? body : [body]) {
@@ -529,8 +543,9 @@ export function guardMcp<TActor>(
 }
 
 /**
- * The request's JSON body, or undefined when it has none within the limit. The
- * request stays readable, so the SDK answers anything wrong with the body.
+ * Reads and parses a JSON POST body within `limit` bytes, or returns
+ * `undefined` if the request is not JSON, is malformed, or exceeds `limit`.
+ * Reads from a clone so the SDK still handles malformed or oversized bodies.
  */
 async function readJson(
   request: Request,

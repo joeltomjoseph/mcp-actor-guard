@@ -1,9 +1,10 @@
 /**
- * `app/mcp/route.ts` in a Next.js app that signs users in with Clerk.
+ * Example Next.js App Router handler (`app/mcp/route.ts`) using Clerk OAuth.
  *
- * Set `MCP_RESOURCE_URL` to the exact public URL of this route. Clients find
- * the sign-in page through the two `/.well-known` routes, which
- * `@clerk/mcp-tools/next` provides.
+ * Required environment variables: `MCP_RESOURCE_URL` (the exact public URL of
+ * this route), `CLERK_SECRET_KEY`, and `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`.
+ * Clients discover the sign-in flow via the two `/.well-known` metadata routes
+ * provided by `@clerk/mcp-tools/next`.
  */
 import { createClerkClient } from "@clerk/backend";
 import {
@@ -41,11 +42,12 @@ const mcp = guardMcp<Actor>({
   resolveActor: async ({ authInfo }) => {
     const userId = authInfo?.extra?.userId;
     if (typeof userId !== "string")
-      return { ok: false, reason: "Sign in first." };
-    // Read the role now, so a role change applies to tokens already issued.
+      return { ok: false, reason: "Sign in to use this server." };
+    // Fetch the current user so role changes and bans take effect immediately,
+    // even for tokens issued earlier.
     const user = await clerk.users.getUser(userId);
     if (user.banned || user.locked)
-      return { ok: false, reason: "This account is turned off." };
+      return { ok: false, reason: "This account is disabled." };
     return {
       ok: true,
       actor: { userId, isAdmin: user.publicMetadata.role === "admin" },
@@ -54,7 +56,7 @@ const mcp = guardMcp<Actor>({
   tools: [
     defineTool({
       name: "whoami",
-      description: "Show who this connection acts for.",
+      description: "Return the actor this connection is acting as.",
       inputSchema: z.object({}),
       available: () => true,
       readOnly: true,
@@ -62,17 +64,17 @@ const mcp = guardMcp<Actor>({
     }),
   ],
   audit: {
-    // Replace with an insert into your own table.
+    // Replace with a persistent insert into your audit table.
     write: ({ actor, ...record }) =>
       console.log({ ...record, userId: actor?.userId ?? null }),
   },
 });
 
-/** Accepts only Clerk OAuth tokens issued for this exact resource. */
+/** Verifies Clerk OAuth bearer tokens issued for this exact resource URL. */
 async function authenticate(request: Request): Promise<AuthInfo | null> {
   const authorization = request.headers.get("authorization");
   if (!authorization) return null;
-  // Forward only the bearer token, so a session cookie can never sign in here.
+  // Pass only the Authorization header so browser session cookies cannot authenticate here.
   const state = await clerk.authenticateRequest(
     new Request(request.url, { headers: { authorization } }),
     { acceptsToken: "oauth_token", audience: resource.href },
@@ -94,7 +96,7 @@ async function handle(request: Request): Promise<Response> {
   const authInfo = await authenticate(request);
   if (!authInfo)
     return bearerAuthChallengeResponse(
-      new OAuthError(OAuthErrorCode.InvalidToken, "Sign in to connect"),
+      new OAuthError(OAuthErrorCode.InvalidToken, "Sign in to connect."),
       { resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(resource) },
     );
   return mcp.fetch(request, { authInfo });

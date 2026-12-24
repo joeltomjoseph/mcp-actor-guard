@@ -7,7 +7,7 @@ import type {
 
 export interface CallContext<TActor> {
   actor: TActor;
-  /** The SDK's request context: abort signal, progress, HTTP request. */
+  /** The SDK's request context (abort signal, notifications, HTTP request, auth info). */
   ctx: ServerContext;
 }
 
@@ -16,18 +16,27 @@ interface ToolConfig<TActor> {
   title?: string;
   description: string;
   /**
-   * Whether this actor may use the tool. Only a literal `true` allows it, so a
-   * thrown error or a forgotten `await` hides the tool instead of exposing it.
+   * Whether this actor may see and invoke the tool. Only a strict `true`
+   * grants access; a promise, any other truthy value, or a thrown error hides
+   * the tool.
    */
   available: (actor: TActor) => boolean;
-  /** Sets the annotation defaults and which calls need an audit record first. */
+  /**
+   * Sets default MCP annotations (`readOnlyHint: readOnly`,
+   * `destructiveHint: !readOnly`) and determines whether the tool requires a
+   * `started` audit record under `audit.required: "writes"`.
+   */
   readOnly: boolean;
-  /** Overrides the annotations derived from `readOnly`. */
+  /** Overrides the default MCP annotations derived from `readOnly`. */
   annotations?: ToolAnnotations;
+  /**
+   * Optional schema used to validate non-raw return values and populate
+   * `structuredContent`.
+   */
   outputSchema?: StandardSchemaWithJSON;
 }
 
-/** A tool as `guardMcp` receives it. Build one with `defineTool`. */
+/** A tool definition normalized for `guardMcp`. Create one with `defineTool`. */
 export interface ActorTool<TActor> extends ToolConfig<TActor> {
   inputSchema: StandardSchemaWithJSON;
   logArguments: readonly string[];
@@ -38,12 +47,15 @@ export interface ToolDefinition<TActor, S extends StandardSchemaWithJSON>
   extends ToolConfig<TActor> {
   inputSchema: S;
   /**
-   * Top-level arguments whose values may be written to the audit log. Every
-   * other argument is recorded by name only.
+   * Top-level `inputSchema` keys whose validated values may be written to audit
+   * records. All other arguments are recorded by name only.
    */
   logArguments?: readonly (keyof StandardSchemaWithJSON.InferOutput<S> &
     string)[];
-  /** The return value is sent as JSON. Use `rawResult` for anything else. */
+  /**
+   * Executes the tool. Plain return values are serialized as JSON text; return
+   * `rawResult(...)` for custom content blocks or `InputRequiredResult`.
+   */
   run: (
     input: StandardSchemaWithJSON.InferOutput<S>,
     context: CallContext<TActor>,
@@ -54,11 +66,11 @@ interface PromptConfig<TActor> {
   name: string;
   title?: string;
   description?: string;
-  /** Same rule as for tools: only a literal `true` allows it. */
+  /** Same rule as for tools: only a strict `true` grants access. */
   available: (actor: TActor) => boolean;
 }
 
-/** A prompt as `guardMcp` receives it. Build one with `definePrompt`. */
+/** A prompt definition normalized for `guardMcp`. Create one with `definePrompt`. */
 export interface ActorPrompt<TActor> extends PromptConfig<TActor> {
   argsSchema: StandardSchemaWithJSON;
   render: (
@@ -70,7 +82,7 @@ export interface ActorPrompt<TActor> extends PromptConfig<TActor> {
 export interface PromptDefinition<TActor, S extends StandardSchemaWithJSON>
   extends PromptConfig<TActor> {
   argsSchema: S;
-  /** A string becomes a single user message. */
+  /** Renders the prompt. A returned string is wrapped as a single user text message. */
   render: (
     args: StandardSchemaWithJSON.InferOutput<S>,
     context: CallContext<TActor>,
@@ -78,8 +90,8 @@ export interface PromptDefinition<TActor, S extends StandardSchemaWithJSON>
 }
 
 /**
- * Binds the actor type once, so tool inputs can still be inferred from their
- * schemas.
+ * Binds your actor type once so `defineTool` and `definePrompt` can infer
+ * handler inputs from each schema.
  *
  * ```ts
  * const { defineTool, definePrompt } = withActor<Actor>();

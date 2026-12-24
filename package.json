@@ -2,7 +2,7 @@
   "name": "mcp-actor-guard",
   "version": "0.1.0",
   "private": true,
-  "description": "Per-user tools and a trustworthy audit trail for servers built on the official MCP TypeScript SDK.",
+  "description": "Per-actor tool and prompt access control with call auditing for the official MCP TypeScript SDK.",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -10,7 +10,9 @@
     "mcp",
     "modelcontextprotocol",
     "authorization",
+    "access-control",
     "audit-log",
+    "typescript",
     "ai-agents"
   ],
   "repository": {
