@@ -86,28 +86,28 @@ Run the complete one with `bun install && bun run example`:
 Every `tools/call` request produces one `finished` record, stored before the
 response is sent.
 
-| Field | Meaning |
-| --- | --- |
-| `callId` | Shared by both records of one call |
-| `actor`, `clientId` | Who it was for, and through which OAuth client |
-| `tool`, `readOnly` | Null when no tool has that name |
-| `arguments.fields` | Names of the declared arguments supplied |
-| `arguments.values` | Values of `logArguments`, once the input is valid |
-| `arguments.undeclared` | How many other arguments were supplied |
-| `outcome`, `errorCode` | See below |
-| `durationMs`, `delivered` | `delivered` is false if the client had gone |
+| Field                     | Meaning                                           |
+| ------------------------- | ------------------------------------------------- |
+| `callId`                  | Shared by both records of one call                |
+| `actor`, `clientId`       | Who it was for, and through which OAuth client    |
+| `tool`, `readOnly`        | Null when no tool has that name                   |
+| `arguments.fields`        | Names of the declared arguments supplied          |
+| `arguments.values`        | Values of `logArguments`, once the input is valid |
+| `arguments.undeclared`    | How many other arguments were supplied            |
+| `outcome`, `errorCode`    | See below                                         |
+| `durationMs`, `delivered` | `delivered` is false if the client had gone       |
 
-| Outcome | Meaning |
-| --- | --- |
-| `ok` | The tool returned a result |
-| `error` | The tool failed; `errorCode` says how |
-| `input_required` | The tool asked for more input |
-| `invalid_arguments` | The arguments did not match the schema |
-| `forbidden` | The tool exists, but not for this actor |
-| `unknown_tool` | There is no such tool |
-| `denied` | `resolveActor` refused the caller |
-| `rejected` | The protocol layer refused the request |
-| `cancelled` | The client left before the tool started |
+| Outcome             | Meaning                                 |
+| ------------------- | --------------------------------------- |
+| `ok`                | The tool returned a result              |
+| `error`             | The tool failed; `errorCode` says how   |
+| `input_required`    | The tool asked for more input           |
+| `invalid_arguments` | The arguments did not match the schema  |
+| `forbidden`         | The tool exists, but not for this actor |
+| `unknown_tool`      | There is no such tool                   |
+| `denied`            | `resolveActor` refused the caller       |
+| `rejected`          | The protocol layer refused the request  |
+| `cancelled`         | The client left before the tool started |
 
 ### When the audit log is down
 
@@ -122,16 +122,16 @@ the real result, because an error would invite it to repeat the write. The
 
 ## Options
 
-| Option | Purpose |
-| --- | --- |
-| `resolveActor` | Turns the verified token into an actor or a refusal, once per request |
-| `tools`, `prompts` | What to serve, each with `available(actor)` |
-| `instructions` | Text for the assistant, optionally per actor |
-| `mapError` | Turns your app's errors into a `ToolError` |
-| `audit` | Where records go, or `false` for none |
-| `onToolCall` | Metrics; not awaited |
-| `onError` | Unexpected errors; defaults to `console.error` |
-| `handler` | Options for the SDK's `createMcpHandler` |
+| Option             | Purpose                                                               |
+| ------------------ | --------------------------------------------------------------------- |
+| `resolveActor`     | Turns the verified token into an actor or a refusal, once per request |
+| `tools`, `prompts` | What to serve, each with `available(actor)`                           |
+| `instructions`     | Text for the assistant, optionally per actor                          |
+| `mapError`         | Turns your app's errors into a `ToolError`                            |
+| `audit`            | Where records go, or `false` for none                                 |
+| `onToolCall`       | Metrics; not awaited                                                  |
+| `onError`          | Unexpected errors; defaults to `console.error`                        |
+| `handler`          | Options for the SDK's `createMcpHandler`                              |
 
 `available` must return exactly `true`. A promise, a truthy value or a thrown
 error hides the tool. Tools return plain values, which are sent as JSON; use
